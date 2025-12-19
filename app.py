@@ -1,33 +1,24 @@
 import streamlit as st
 import pandas as pd
 import duckdb
-import google.generativeai as genai
-import os
-from dotenv import load_dotenv
+from openai import OpenAI  # Use the latest 2025 OpenAI client
 
-# 1. Configuration
-load_dotenv()
-genai.configure(api_key=os.getenv("GEMINI_API_KEY"))
-model = genai.GenerativeModel('gemini-2.0-flash')
+# 1. Configuration - Read from Streamlit Secrets
+client = OpenAI(api_key=st.secrets["OPENAI_API_KEY"])
+# Using gpt-5-mini for maximum speed and lowest token cost
+MODEL_ID = "gpt-5-mini" 
 
-st.set_page_config(page_title="Procurement AI", layout="wide")
+st.set_page_config(page_title="Procurement AI (OpenAI)", layout="wide")
 st.title("💼 Strategic Procurement POC")
 
-# 2. Database Connection (Cached for Speed)
 @st.cache_resource
 def get_connection(uploaded_file):
-    # 1. Connect to an in-memory database
     con = duckdb.connect(database=':memory:')
-    
-    # 2. Use Pandas to read the file correctly
     df = pd.read_csv(uploaded_file)
-    
-    # 3. Register the DataFrame as a table named 'spend'
     con.execute("CREATE TABLE spend AS SELECT * FROM df")
-    
     return con
 
-# 3. UI: Sidebar Upload
+# Sidebar for Admin setup
 with st.sidebar:
     st.header("Admin Setup")
     uploaded_file = st.file_uploader("Upload Spend CSV", type="csv")
@@ -36,44 +27,39 @@ with st.sidebar:
         schema = con.execute("DESCRIBE spend").df().to_string()
         st.success("Database Ready!")
 
-# 4. Main Chat Interface
+# Main Chat
 if uploaded_file:
-    query = st.chat_input("Ask about spend optimization or contract compliance...")
-
+    query = st.chat_input("Ask a procurement question...")
     if query:
         with st.chat_message("user"):
             st.write(query)
 
-        # STEP A: Text-to-SQL (The "Architect")
-        sql_prompt = f"""
-        You are a DuckDB expert. Given the schema: {schema}, 
-        write a SQL query for: {query}. 
-        - Table name is 'spend'.
-        - Use SUM(), AVG(), etc. for aggregation.
-        - Return ONLY the SQL query code, no text.
-        """
-        
         try:
-            sql_raw = model.generate_content(sql_prompt).text.strip().replace('```sql', '').replace('```', '')
+            # STEP A: Text-to-SQL
+            sql_response = client.chat.completions.create(
+                model=MODEL_ID,
+                messages=[
+                    {"role": "system", "content": f"You are a DuckDB expert. Table is 'spend'. Schema: {schema}. Return ONLY SQL."},
+                    {"role": "user", "content": query}
+                ]
+            )
+            sql_raw = sql_response.choices[0].message.content.strip().replace('```sql', '').replace('```', '')
             results = con.execute(sql_raw).df()
 
             with st.chat_message("assistant"):
                 st.subheader("📊 Query Results")
                 st.dataframe(results)
 
-                # STEP B: Strategic Insight (The "CPO")
-                insight_prompt = f"""
-                Analyze this data result: {results.to_string()}
-                Based on the user's question: '{query}', provide:
-                1. Strategic Insight: What does this mean for the business?
-                2. Actionable Recommendation: What specific next step should we take?
-                Focus on savings and compliance.
-                """
-                insight = model.generate_content(insight_prompt).text
+                # STEP B: Strategic Insight
+                insight_response = client.chat.completions.create(
+                    model=MODEL_ID,
+                    messages=[
+                        {"role": "system", "content": "You are a Chief Procurement Officer. Analyze data for savings and compliance."},
+                        {"role": "user", "content": f"User Asked: {query}\nData Result: {results.to_string()}"}
+                    ]
+                )
                 st.markdown("---")
-                st.markdown(f"### 💡 Strategic Recommendation\n{insight}")
+                st.markdown(f"### 💡 Strategic Recommendation\n{insight_response.choices[0].message.content}")
                 
         except Exception as e:
-            st.error(f"Execution Error: {e}. Try rephrasing your question.")
-else:
-    st.info("Please upload a spend CSV in the sidebar to begin.")
+            st.error(f"Error: {e}")
