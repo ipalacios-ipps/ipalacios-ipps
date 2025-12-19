@@ -15,10 +15,18 @@ st.title("💼 Strategic Procurement POC")
 
 # 2. Database Connection (Cached for Speed)
 @st.cache_resource
-def get_connection(file):
+def get_connection(uploaded_file):
+    # 1. Connect to an in-memory database
     con = duckdb.connect(database=':memory:')
-    # Auto-detects types and creates a table named 'spend'
-    con.execute(f"CREATE TABLE spend AS SELECT * FROM read_csv_auto('{file}')")
+    
+    # 2. Use Pandas to read the 'UploadedFile' object into memory
+    # DuckDB cannot 'see' the object directly, but it can see a DataFrame
+    df = pd.read_csv(uploaded_file)
+    
+    # 3. Register the DataFrame so DuckDB can query it as a table
+    # DuckDB will automatically treat the 'df' variable as a table named 'spend'
+    con.execute("CREATE TABLE spend AS SELECT * FROM df")
+    
     return con
 
 # 3. UI: Sidebar Upload
